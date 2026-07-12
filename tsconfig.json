@@ -4,7 +4,7 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "strict": true,
-    "types": ["node"],
+    "types": ["node", "@cloudflare/workers-types"],
     "skipLibCheck": true
   },
   "include": ["apps/**/*.ts", "packages/**/*.ts"]
