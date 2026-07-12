@@ -10,8 +10,8 @@
     "@clerk/backend": "^3.9.0",
     "@clerk/mcp-tools": "^0.5.0",
     "@modelcontextprotocol/sdk": "^1.29.0",
-    "hono": "^4.12.27",
     "@test-rvnt/sendkit-core": "workspace:*",
+    "hono": "^4.12.27",
     "zod": "^4.4.3"
   }
 }
