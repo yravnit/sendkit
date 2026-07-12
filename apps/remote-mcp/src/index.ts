@@ -1,31 +1,32 @@
 import { Hono, type Context } from "hono";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { createClerkClient } from "@clerk/backend";
 import { generateClerkProtectedResourceMetadata } from "@clerk/mcp-tools/server";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+
 import { sendTelegramMessage, telegramMessageInputSchema } from "@test-rvnt/sendkit-core";
 
-const clerkPublishableKey = process.env.CLERK_PUBLISHABLE_KEY;
-const clerkSecretKey = process.env.CLERK_SECRET_KEY;
+type Env = {
+  CLERK_PUBLISHABLE_KEY: string;
+  CLERK_SECRET_KEY: string;
+  TELEGRAM_BOT_TOKEN: string;
+};
 
-if (!clerkPublishableKey) {
-  throw new Error("CLERK_PUBLISHABLE_KEY environment variable is required");
+const app = new Hono<{ Bindings: Env }>();
+
+function createClerk(env: Env) {
+  return createClerkClient({
+    publishableKey: env.CLERK_PUBLISHABLE_KEY,
+    secretKey: env.CLERK_SECRET_KEY,
+  });
 }
-
-if (!clerkSecretKey) {
-  throw new Error("CLERK_SECRET_KEY environment variable is required");
-}
-
-const clerkClient = createClerkClient({
-  publishableKey: clerkPublishableKey,
-  secretKey: clerkSecretKey,
-});
 
 function createServer(botToken: string) {
   const server = new McpServer({
     name: "sendkit-remote",
     version: "0.0.0",
   });
+
   server.registerTool(
     "telegram",
     {
@@ -50,39 +51,37 @@ function createServer(botToken: string) {
       };
     },
   );
+
   return server;
 }
 
-const app = new Hono();
-
-function protectedResourceMetadataUrl(c: Context, botToken: string) {
-  return new URL(`/.well-known/oauth-protected-resource/${botToken}/mcp`, c.req.url).toString();
+function protectedResourceMetadataUrl(c: Context<{ Bindings: Env }>): string {
+  return new URL("/.well-known/oauth-protected-resource/mcp", c.req.url).toString();
 }
 
-function unauthorizedMcpResponse(c: Context, botToken: string) {
-  c.header(
-    "WWW-Authenticate",
-    `Bearer resource_metadata="${protectedResourceMetadataUrl(c, botToken)}"`,
-  );
+function unauthorizedMcpResponse(c: Context<{ Bindings: Env }>) {
+  c.header("WWW-Authenticate", `Bearer resource_metadata="${protectedResourceMetadataUrl(c)}"`);
+
   return c.json({ error: "Unauthorized" }, 401);
 }
 
-app.get("/.well-known/oauth-protected-resource/:botToken/mcp", async (c) => {
+app.get("/.well-known/oauth-protected-resource/mcp", async (c) => {
   return c.json(
     generateClerkProtectedResourceMetadata({
-      publishableKey: clerkPublishableKey,
-      resourceUrl: new URL(`/${c.req.param("botToken")}/mcp`, c.req.url).toString(),
+      publishableKey: c.env.CLERK_PUBLISHABLE_KEY,
+      resourceUrl: new URL("/mcp", c.req.url).toString(),
     }),
   );
 });
 
-app.post("/:botToken/mcp", async (c) => {
-  const botToken = c.req.param("botToken");
+app.post("/mcp", async (c) => {
   const authHeader = c.req.header("Authorization");
 
   if (!authHeader?.startsWith("Bearer ")) {
-    return unauthorizedMcpResponse(c, botToken);
+    return unauthorizedMcpResponse(c);
   }
+
+  const clerkClient = createClerk(c.env);
 
   try {
     const requestState = await clerkClient.authenticateRequest(c.req.raw, {
@@ -90,13 +89,13 @@ app.post("/:botToken/mcp", async (c) => {
     });
 
     if (!requestState.isAuthenticated) {
-      return unauthorizedMcpResponse(c, botToken);
+      return unauthorizedMcpResponse(c);
     }
   } catch {
-    return unauthorizedMcpResponse(c, botToken);
+    return unauthorizedMcpResponse(c);
   }
 
-  const server = createServer(botToken);
+  const server = createServer(c.env.TELEGRAM_BOT_TOKEN);
 
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,
@@ -116,15 +115,4 @@ app.notFound((c) => {
   return c.json({ error: "Not found" }, 404);
 });
 
-const port = Number(process.env.PORT ?? 3000);
-
-export default {
-  port,
-  fetch: (req: Request) => {
-    const url = new URL(req.url);
-    url.protocol = req.headers.get("x-forwarded-proto") ?? url.protocol;
-    url.host = req.headers.get("x-forwarded-host") ?? url.host;
-
-    return app.fetch(new Request(url, req));
-  },
-};
+export default app;
